@@ -4,7 +4,7 @@ A tiny, fully-offline macOS app that finds the developer-machine space hogs — 
 
 No telemetry, no network access, no background daemons. It scans a curated catalog of known-safe locations in your home folder, explains what each item is and what it costs to regenerate, and deletes only what you explicitly confirm.
 
-<!-- TODO: add docs/screenshot.png and restore: ![Sweep screenshot](docs/screenshot.png) -->
+![Sweep screenshot](docs/screenshot.png)
 
 ## What it scans
 
