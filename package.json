@@ -1,0 +1,40 @@
+{
+  "name": "sweep",
+  "productName": "Sweep",
+  "version": "0.1.0",
+  "description": "Offline macOS storage cleaner — scans known developer and app cache locations and lets you reclaim space item by item.",
+  "main": "out/main/index.js",
+  "author": "ilken",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "make-icon": "node scripts/make-icon.mjs",
+    "dist": "electron-vite build && electron-builder --mac --universal",
+    "postinstall": "electron-builder install-app-deps"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/node": "^26.1.1",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.2.0",
+    "electron": "^41.7.1",
+    "electron-builder": "^26.15.3",
+    "electron-vite": "^5.0.0",
+    "eslint": "^10.7.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.63.0",
+    "vite": "^7.3.6",
+    "vitest": "^4.1.10"
+  }
+}
