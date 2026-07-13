@@ -466,7 +466,7 @@ function testDirEntry(dir: string): CatalogEntry {
   }
 }
 
-export function buildCatalog(): CatalogEntry[] {
+export function buildCatalog(allowTestDir = false): CatalogEntry[] {
   const entries: CatalogEntry[] = [
     ...STATIC_DIRS.map(staticDirEntry),
     deviceSupportEntry,
@@ -476,6 +476,6 @@ export function buildCatalog(): CatalogEntry[] {
     nodeModulesEntry
   ]
   const testDir = process.env.SWEEP_TEST_DIR
-  if (testDir && !import.meta.env.PROD) entries.push(testDirEntry(testDir))
+  if (testDir && allowTestDir) entries.push(testDirEntry(testDir))
   return entries
 }

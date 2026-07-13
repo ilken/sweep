@@ -34,6 +34,8 @@ export class Scanner {
   private registry = new Map<string, Finding>()
   private scanning: Promise<ScanSummary> | null = null
 
+  constructor(private readonly allowTestDir = false) {}
+
   scan(events: ScanEvents): Promise<ScanSummary> {
     this.scanning ??= this.runScan(events).finally(() => {
       this.scanning = null
@@ -44,7 +46,7 @@ export class Scanner {
   private async runScan(events: ScanEvents): Promise<ScanSummary> {
     const started = Date.now()
     this.registry.clear()
-    const catalog = buildCatalog()
+    const catalog = buildCatalog(this.allowTestDir)
     let totalBytes = 0
     let itemCount = 0
 

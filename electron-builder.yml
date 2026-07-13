@@ -1,0 +1,21 @@
+appId: com.ilken.sweep
+productName: Sweep
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/**/*
+asar: true
+npmRebuild: false
+publish: null
+mac:
+  category: public.app-category.utilities
+  icon: build/icon.icns
+  darkModeSupport: true
+  notarize: false
+  target:
+    - target: dmg
+      arch: universal
+    - target: zip
+      arch: universal
+  artifactName: ${productName}-${version}-mac-universal.${ext}

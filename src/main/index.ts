@@ -13,7 +13,7 @@ function isTrustedFrame(frame: WebFrameMain | null): boolean {
   return frame.url.startsWith('file://')
 }
 
-const scanner = new Scanner()
+const scanner = new Scanner(!app.isPackaged)
 
 function registerIpc(win: BrowserWindow): void {
   const guard = <T extends unknown[], R>(

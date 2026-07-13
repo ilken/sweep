@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run typecheck && npm run lint && npm test
+
+      - run: npm run build
+
+      - name: Package (unsigned / ad-hoc)
+        run: npx electron-builder --mac --publish never
+        env:
+          # No Apple Developer cert in CI → electron-builder falls back to
+          # ad-hoc signing. To notarize instead: set mac.notarize in
+          # electron-builder.yml and add APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD
+          # and APPLE_TEAM_ID as repo secrets.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Attach artifacts to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.dmg
+            dist/*.zip
+          generate_release_notes: true
