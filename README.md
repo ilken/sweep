@@ -10,11 +10,14 @@ No telemetry, no network access, no background daemons. It scans a curated catal
 
 | Category | Examples | Notes |
 |---|---|---|
+| Claude Code | Git worktrees whose changes are on `main`, leftover folders in `.claude/worktrees`, `node_modules` copies inside worktrees, background job scratch files, session transcripts | Worktrees go with `git worktree remove` and keep their branch. Worktrees with uncommitted or unmerged work, and transcripts, are report-only |
 | Package caches | npm, Yarn (berry), CocoaPods, Gradle, Homebrew, pip, Prisma, Puppeteer | Regenerate on next install |
-| Xcode & simulators | DerivedData, per-version iOS DeviceSupport, unavailable simulators | Old iOS versions flagged separately from the current one |
+| Xcode & simulators | DerivedData, per-version iOS DeviceSupport, unavailable simulators, large simulators unused for 60 days | Old iOS versions flagged separately from the current one. Idle simulators are erased, not deleted |
 | VMs & containers | Claude VM bundle, Docker build cache & dangling images, Docker disk-image slack | Docker disk slack is report-only (fixing it is destructive) |
-| App caches | Large `~/Library/Caches` folders, auto-updater leftovers (ShipIt etc.) | System (`com.apple.*`) caches are never touched |
-| Project artifacts | `node_modules` per repo with last-commit age | Marked caution — you'll reinstall before the next build |
+| App caches | Large `~/Library/Caches` folders, auto-updater leftovers (ShipIt etc.), Claude desktop app cache | System (`com.apple.*`) caches are never touched |
+| Project artifacts | `node_modules` per repo with last-commit age, React Native Android build output | Marked caution — you'll reinstall before the next build. Android build output is safe: the next build recreates it |
+
+Projects are the folders in `~/Documents/GitHub` plus every folder Claude Code has worked in, read from `~/.claude.json` and the session transcripts in `~/.claude/projects`. A worktree counts as done when its branch has no commits beyond `origin/main`, when merging it would change nothing (squash merges count), or when every commit has an equal patch on `main`. Sweep checks against your last fetch and never contacts the network.
 
 ## Install
 
@@ -28,7 +31,7 @@ No telemetry, no network access, no background daemons. It scans a curated catal
 ## Safety design
 
 - **Curated catalog only** — Sweep never crawls your disk; it checks a fixed list of well-known cache locations.
-- **Home directory only** — the delete path is validated to resolve inside `$HOME`, never a symlink, never a top-level folder. Everything else is refused.
+- **Home directory only** — the delete path is validated to resolve inside `$HOME`, never a symlink, never a top-level folder. Everything else is refused. Worktrees outside `$HOME` are never offered.
 - **The UI can't delete arbitrary paths** — the interface only references scan results by ID; paths and commands live in the main process.
 - **Nothing is deleted without a confirmation dialog**, which shows the exact path (or the exact command, e.g. `docker builder prune -af`) before running it.
 - **Permanent deletion** — items are caches by definition; they regenerate. The dialog tells you what regeneration costs first.
