@@ -27,6 +27,8 @@ export interface ScanItem {
   kind: ItemKind
   /** For `command` items: the exact command shown in the confirm dialog. */
   commandPreview?: string
+  /** For items that delete several folders: the folders shown in the confirm dialog. */
+  pathsPreview?: string
   /** Extra context, e.g. "last commit 4 months ago". */
   meta?: string
 }

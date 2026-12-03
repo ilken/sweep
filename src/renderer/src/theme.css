@@ -596,6 +596,7 @@ body {
   border-radius: 8px;
   padding: 9px 11px;
   word-break: break-all;
+  white-space: pre-line;
   user-select: text;
 }
 

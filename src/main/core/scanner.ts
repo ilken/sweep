@@ -15,6 +15,13 @@ const COMMAND_ALLOWLIST = new Set([
   '/usr/bin/git'
 ])
 
+const PREVIEW_PATHS = 6
+
+function previewPaths(paths: string[]): string {
+  const more = paths.length - PREVIEW_PATHS
+  return [...paths.slice(0, PREVIEW_PATHS), ...(more > 0 ? [`and ${more} more`] : [])].join('\n')
+}
+
 function toScanItem(f: Finding): ScanItem {
   return {
     id: f.id,
@@ -27,6 +34,7 @@ function toScanItem(f: Finding): ScanItem {
     safety: f.safety,
     kind: f.kind,
     commandPreview: f.commandPreview,
+    pathsPreview: f.deletePaths && previewPaths(f.deletePaths),
     meta: f.meta
   }
 }
