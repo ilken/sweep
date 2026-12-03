@@ -32,7 +32,9 @@ export function ConfirmDialog({ row, onConfirm, onCancel }: Props): React.JSX.El
           <div className="dialog-name">{row.name}</div>
           <div className="dialog-size">{formatBytes(row.sizeBytes)}</div>
         </div>
-        <code className="dialog-path">{isCommand ? row.commandPreview : row.path}</code>
+        <code className="dialog-path">
+          {isCommand ? row.commandPreview : (row.pathsPreview ?? row.path)}
+        </code>
         <p className="dialog-note">{row.regenNote}</p>
         {row.safety === 'caution' && (
           <p className="dialog-caution">⚠ Marked as caution — read the note above before confirming.</p>

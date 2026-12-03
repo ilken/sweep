@@ -20,6 +20,30 @@ export async function sizeOf(target: string): Promise<number> {
   }
 }
 
+/** Combined size of several paths in one `du` call, so hard links count once. */
+export async function sizeOfAll(targets: string[]): Promise<number> {
+  if (targets.length === 0) return 0
+  try {
+    const { stdout } = await execFileP('/usr/bin/du', ['-skc', ...targets], {
+      maxBuffer: 8 * 1024 * 1024
+    })
+    const lines = stdout.trim().split('\n')
+    const kb = parseInt(lines[lines.length - 1].split(/\s+/)[0], 10)
+    return Number.isFinite(kb) ? kb * 1024 : 0
+  } catch {
+    return 0
+  }
+}
+
+export async function isRealDir(target: string): Promise<boolean> {
+  try {
+    const stat = await fs.lstat(target)
+    return stat.isDirectory() && !stat.isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
 export async function exists(target: string): Promise<boolean> {
   try {
     await fs.lstat(target)

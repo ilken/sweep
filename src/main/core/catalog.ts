@@ -2,10 +2,13 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import type { Category, ItemKind, Safety } from '../../common/types'
-import { exists, parseHumanSize, run, sizeOf } from './fsops'
+import { exists, isRealDir, parseHumanSize, run, sizeOf, sizeOfAll } from './fsops'
+import { discoverProjectRoots } from './repos'
+import { jobScratchEntry, transcriptsEntry, worktreesEntry } from './claudeCode'
 
 const HOME = os.homedir()
 const h = (...segments: string[]): string => path.join(HOME, ...segments)
+const DAY_MS = 86_400_000
 
 /** Internal, main-process-only representation of a finding. The renderer
  *  never sees `deletePath`/`command` — it gets an id and display fields. */
@@ -20,6 +23,8 @@ export interface Finding {
   safety: Safety
   kind: ItemKind
   deletePath?: string
+  /** Several folders reclaimed as one row; folders already gone are skipped. */
+  deletePaths?: string[]
   command?: { cmd: string; args: string[] }
   commandPreview?: string
   meta?: string
@@ -130,6 +135,15 @@ const STATIC_DIRS: StaticDirTarget[] = [
     description: 'Linux VM disk used by the Claude desktop app for sandboxed sessions.',
     regenNote: 'Re-provisions automatically on next use (several minutes of setup).',
     safety: 'safe'
+  },
+  {
+    id: 'claude-desktop-cache',
+    category: 'app-caches',
+    name: 'Claude desktop app cache',
+    dir: h('Library', 'Application Support', 'Claude', 'Cache'),
+    description: 'Web cache of the Claude desktop app.',
+    regenNote: 'Quit the Claude app first; it rebuilds the cache as you use it.',
+    safety: 'caution'
   }
 ]
 
@@ -194,6 +208,25 @@ const deviceSupportEntry: CatalogEntry = {
   }
 }
 
+interface SimDevice {
+  isAvailable: boolean
+  state: string
+  name: string
+  udid: string
+  dataPath?: string
+  dataPathSize?: number
+  lastUsedAt?: string
+}
+
+const IDLE_SIMULATOR_DAYS = 60
+const MIN_IDLE_SIMULATOR_BYTES = 1e9
+
+/** "com.apple.CoreSimulator.SimRuntime.iOS-26-2" → "iOS 26.2" */
+function runtimeLabel(runtime: string): string {
+  const [platform, ...version] = runtime.slice(runtime.lastIndexOf('.') + 1).split('-')
+  return `${platform} ${version.join('.')}`
+}
+
 const simulatorsEntry: CatalogEntry = {
   label: 'iOS simulators',
   async discover() {
@@ -203,19 +236,18 @@ const simulatorsEntry: CatalogEntry = {
     } catch {
       return []
     }
-    const data = JSON.parse(json) as {
-      devices: Record<string, Array<{ isAvailable: boolean; dataPath?: string; udid: string }>>
-    }
+    const data = JSON.parse(json) as { devices: Record<string, SimDevice[]> }
+    const findings: Finding[] = []
+
     const unavailable = Object.values(data.devices)
       .flat()
       .filter((d) => !d.isAvailable)
-    if (unavailable.length === 0) return []
-    let total = 0
-    for (const d of unavailable) {
-      if (d.dataPath) total += await sizeOf(path.dirname(d.dataPath))
-    }
-    return [
-      {
+    if (unavailable.length > 0) {
+      let total = 0
+      for (const d of unavailable) {
+        if (d.dataPath) total += await sizeOf(path.dirname(d.dataPath))
+      }
+      findings.push({
         id: 'simulators-unavailable',
         category: 'xcode',
         name: `Unavailable simulators (${unavailable.length})`,
@@ -227,8 +259,35 @@ const simulatorsEntry: CatalogEntry = {
         kind: 'command',
         command: { cmd: '/usr/bin/xcrun', args: ['simctl', 'delete', 'unavailable'] },
         commandPreview: 'xcrun simctl delete unavailable'
+      })
+    }
+
+    const cutoff = Date.now() - IDLE_SIMULATOR_DAYS * DAY_MS
+    for (const [runtime, devices] of Object.entries(data.devices)) {
+      for (const d of devices) {
+        const lastUsed = d.lastUsedAt ? Date.parse(d.lastUsedAt) : NaN
+        const sizeBytes = d.dataPathSize ?? 0
+        if (!d.isAvailable || d.state !== 'Shutdown' || !d.dataPath) continue
+        if (Number.isNaN(lastUsed) || lastUsed >= cutoff || sizeBytes < MIN_IDLE_SIMULATOR_BYTES) {
+          continue
+        }
+        findings.push({
+          id: `simulator-erase:${d.udid}`,
+          category: 'xcode',
+          name: `Erase simulator: ${d.name} (${runtimeLabel(runtime)})`,
+          description: 'A simulator holding installed apps and their data that you have not opened in a while.',
+          regenNote: 'Erasing resets it to a fresh device: its apps and data go, the simulator stays.',
+          displayPath: path.dirname(d.dataPath),
+          sizeBytes,
+          safety: 'caution',
+          kind: 'command',
+          command: { cmd: '/usr/bin/xcrun', args: ['simctl', 'erase', d.udid] },
+          commandPreview: `xcrun simctl erase ${d.udid}`,
+          meta: `last used ${Math.floor((Date.now() - lastUsed) / DAY_MS)}d ago`
+        })
       }
-    ]
+    }
+    return findings
   }
 }
 
@@ -395,49 +454,119 @@ const appCachesEntry: CatalogEntry = {
   }
 }
 
-const GITHUB_DIR = h('Documents', 'GitHub')
 const DORMANT_AFTER_DAYS = 60
 
-const nodeModulesEntry: CatalogEntry = {
-  label: 'node_modules',
-  async discover() {
-    if (!(await exists(GITHUB_DIR))) return []
-    const repos = (await fs.readdir(GITHUB_DIR, { withFileTypes: true })).filter((d) =>
-      d.isDirectory()
-    )
-    const findings: Finding[] = []
-    for (const repo of repos) {
-      const nm = path.join(GITHUB_DIR, repo.name, 'node_modules')
-      if (!(await exists(nm))) continue
-      const sizeBytes = await sizeOf(nm)
-      if (sizeBytes === 0) continue
-      let meta: string | undefined
-      let dormant = false
-      try {
-        const out = await run('git', ['-C', path.join(GITHUB_DIR, repo.name), 'log', '-1', '--format=%ct'], 5000)
-        const ageDays = Math.floor((Date.now() / 1000 - parseInt(out.trim(), 10)) / 86_400)
-        dormant = ageDays > DORMANT_AFTER_DAYS
-        meta = `last commit ${ageDays}d ago`
-      } catch {
-        meta = 'not a git repo'
-      }
-      findings.push({
-        id: `node-modules:${repo.name}`,
-        category: 'projects',
-        name: `${repo.name}/node_modules`,
-        description: 'Installed dependencies for this repository.',
-        regenNote: dormant
-          ? 'Repo looks dormant — reinstall with npm/yarn install if you return to it.'
-          : 'Active repo — you will need to reinstall before the next build.',
-        displayPath: nm,
-        sizeBytes,
-        safety: 'caution',
-        kind: 'dir',
-        deletePath: nm,
-        meta
-      })
+interface AndroidBuild {
+  dirs: string[]
+  sizeBytes: number
+  /** The part of sizeBytes inside node_modules, so that row does not count it twice. */
+  nodeModulesBytes: number
+}
+
+type AndroidBuildOf = (root: string) => Promise<AndroidBuild>
+
+/** Gradle and CMake output a React Native Android build leaves in the project and its packages. */
+async function findAndroidBuild(root: string): Promise<AndroidBuild> {
+  const nodeModules = path.join(root, 'node_modules')
+  if (!(await exists(path.join(nodeModules, 'react-native')))) {
+    return { dirs: [], sizeBytes: 0, nodeModulesBytes: 0 }
+  }
+  const packages = [root]
+  for (const entry of await fs.readdir(nodeModules, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory()) continue
+    const pkg = path.join(nodeModules, entry.name)
+    if (!entry.name.startsWith('@')) {
+      packages.push(pkg)
+      continue
     }
-    return findings.sort((a, b) => b.sizeBytes - a.sizeBytes)
+    for (const scoped of await fs.readdir(pkg, { withFileTypes: true }).catch(() => [])) {
+      if (scoped.isDirectory()) packages.push(path.join(pkg, scoped.name))
+    }
+  }
+  const candidates = packages.flatMap((p) => [
+    path.join(p, 'android', 'build'),
+    path.join(p, 'android', '.cxx')
+  ])
+  candidates.push(path.join(root, 'android', 'app', 'build'), path.join(root, 'android', 'app', '.cxx'))
+  const dirs: string[] = []
+  for (const candidate of candidates) if (await isRealDir(candidate)) dirs.push(candidate)
+  return {
+    dirs,
+    sizeBytes: await sizeOfAll(dirs),
+    nodeModulesBytes: await sizeOfAll(dirs.filter((d) => d.startsWith(nodeModules + path.sep)))
+  }
+}
+
+function androidBuildEntry(roots: () => Promise<string[]>, androidBuildOf: AndroidBuildOf): CatalogEntry {
+  return {
+    label: 'Android build output',
+    async discover() {
+      const findings: Finding[] = []
+      for (const root of await roots()) {
+        const build = await androidBuildOf(root)
+        if (build.sizeBytes === 0) continue
+        findings.push({
+          id: `android-build:${root}`,
+          category: 'projects',
+          name: `${path.basename(root)}: Android build output`,
+          description: 'Native build files Gradle and CMake leave in the android folder and in node_modules packages.',
+          regenNote: 'Rebuilt by the next Android build, which takes longer.',
+          displayPath: path.join(root, 'node_modules'),
+          sizeBytes: build.sizeBytes,
+          safety: 'safe',
+          kind: 'dir',
+          deletePaths: build.dirs,
+          meta: `${build.dirs.length} folders`
+        })
+      }
+      return findings.sort((a, b) => b.sizeBytes - a.sizeBytes)
+    }
+  }
+}
+
+function nodeModulesEntry(roots: () => Promise<string[]>, androidBuildOf: AndroidBuildOf): CatalogEntry {
+  return {
+    label: 'node_modules',
+    async discover() {
+      const findings: Finding[] = []
+      for (const root of await roots()) {
+        const nm = path.join(root, 'node_modules')
+        if (!(await isRealDir(nm))) continue
+        const { nodeModulesBytes: androidBytes } = await androidBuildOf(root)
+        const sizeBytes = (await sizeOf(nm)) - androidBytes
+        if (sizeBytes <= 0) continue
+        let meta: string | undefined
+        let dormant = false
+        try {
+          const out = await run('git', ['-C', root, 'log', '-1', '--format=%ct'], 5000)
+          const ageDays = Math.floor((Date.now() / 1000 - parseInt(out.trim(), 10)) / 86_400)
+          dormant = ageDays > DORMANT_AFTER_DAYS
+          meta = `last commit ${ageDays}d ago`
+        } catch {
+          meta = 'not a git repo'
+        }
+        const name = path.basename(root)
+        findings.push({
+          id: `node-modules:${root}`,
+          category: 'projects',
+          name: `${name}/node_modules`,
+          description:
+            androidBytes > 0
+              ? 'Installed dependencies for this repository. Its Android build output is listed separately.'
+              : 'Installed dependencies for this repository.',
+          regenNote: dormant
+            ? 'Repo looks dormant — reinstall with npm/yarn install if you return to it.'
+            : 'Active repo — you will need to reinstall before the next build.',
+          displayPath: nm,
+          sizeBytes,
+          safety: 'caution',
+          kind: 'dir',
+          deletePath: nm,
+          meta
+        })
+      }
+      return findings.sort((a, b) => b.sizeBytes - a.sizeBytes)
+    }
   }
 }
 
@@ -466,14 +595,37 @@ function testDirEntry(dir: string): CatalogEntry {
   }
 }
 
+function once<T>(fn: () => Promise<T>): () => Promise<T> {
+  let promise: Promise<T> | undefined
+  return () => (promise ??= fn())
+}
+
+function memoByKey<T>(fn: (key: string) => Promise<T>): (key: string) => Promise<T> {
+  const cache = new Map<string, Promise<T>>()
+  return (key) => {
+    let promise = cache.get(key)
+    if (!promise) {
+      promise = fn(key)
+      cache.set(key, promise)
+    }
+    return promise
+  }
+}
+
 export function buildCatalog(allowTestDir = false): CatalogEntry[] {
+  const roots = once(discoverProjectRoots)
+  const androidBuildOf = memoByKey(findAndroidBuild)
   const entries: CatalogEntry[] = [
     ...STATIC_DIRS.map(staticDirEntry),
     deviceSupportEntry,
     simulatorsEntry,
     dockerEntry,
     appCachesEntry,
-    nodeModulesEntry
+    nodeModulesEntry(roots, androidBuildOf),
+    androidBuildEntry(roots, androidBuildOf),
+    worktreesEntry(roots),
+    jobScratchEntry,
+    transcriptsEntry
   ]
   const testDir = process.env.SWEEP_TEST_DIR
   if (testDir && allowTestDir) entries.push(testDirEntry(testDir))
