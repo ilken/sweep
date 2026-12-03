@@ -1,4 +1,10 @@
-export type Category = 'package-caches' | 'xcode' | 'vms' | 'app-caches' | 'projects'
+export type Category =
+  | 'claude-code'
+  | 'package-caches'
+  | 'xcode'
+  | 'vms'
+  | 'app-caches'
+  | 'projects'
 
 export type Safety = 'safe' | 'caution' | 'report-only'
 
@@ -45,6 +51,7 @@ export interface DeleteResult {
 }
 
 export const CATEGORY_LABELS: Record<Category, string> = {
+  'claude-code': 'Claude Code',
   'package-caches': 'Package caches',
   xcode: 'Xcode & simulators',
   vms: 'VMs & containers',
@@ -53,6 +60,7 @@ export const CATEGORY_LABELS: Record<Category, string> = {
 }
 
 export const CATEGORY_ORDER: Category[] = [
+  'claude-code',
   'package-caches',
   'xcode',
   'vms',

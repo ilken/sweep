@@ -1,6 +1,6 @@
 import type { DeleteResult, ScanItem, ScanProgress, ScanSummary } from '../../common/types'
 import { buildCatalog, type Finding } from './catalog'
-import { deleteDir, run, sizeOf } from './fsops'
+import { deleteDir, exists, run, sizeOf, sizeOfAll } from './fsops'
 
 export interface ScanEvents {
   onProgress(p: ScanProgress): void
@@ -8,7 +8,12 @@ export interface ScanEvents {
 }
 
 /** Only binaries the catalog itself names may ever be executed. */
-const COMMAND_ALLOWLIST = new Set(['docker', '/usr/local/bin/docker', '/usr/bin/xcrun'])
+const COMMAND_ALLOWLIST = new Set([
+  'docker',
+  '/usr/local/bin/docker',
+  '/usr/bin/xcrun',
+  '/usr/bin/git'
+])
 
 function toScanItem(f: Finding): ScanItem {
   return {
@@ -77,11 +82,16 @@ export class Scanner {
     }
 
     try {
-      if (finding.kind === 'dir') {
+      let freedBytes = finding.sizeBytes
+      if (finding.kind === 'dir' && finding.deletePaths) {
+        // A folder may already be gone with a parent row, e.g. node_modules deleted first.
+        const present: string[] = []
+        for (const p of finding.deletePaths) if (await exists(p)) present.push(p)
+        freedBytes = await sizeOfAll(present)
+        for (const p of present) await deleteDirChecked(p)
+      } else if (finding.kind === 'dir') {
         if (!finding.deletePath) throw new Error('Item has no path')
-        await deleteDir(finding.deletePath)
-        const remaining = await sizeOf(finding.deletePath)
-        if (remaining > 0) throw new Error('Directory still present after delete')
+        await deleteDirChecked(finding.deletePath)
       } else {
         const command = finding.command
         if (!command || !COMMAND_ALLOWLIST.has(command.cmd)) {
@@ -90,7 +100,7 @@ export class Scanner {
         await run(command.cmd, command.args, 120_000)
       }
       this.registry.delete(id)
-      return { id, ok: true, freedBytes: finding.sizeBytes }
+      return { id, ok: true, freedBytes }
     } catch (err) {
       return { id, ok: false, freedBytes: 0, error: err instanceof Error ? err.message : String(err) }
     }
@@ -98,6 +108,11 @@ export class Scanner {
 
   pathFor(id: string): string | undefined {
     const finding = this.registry.get(id)
-    return finding?.kind === 'dir' ? finding.deletePath : finding?.displayPath
+    return finding?.kind === 'dir' ? (finding.deletePath ?? finding.displayPath) : finding?.displayPath
   }
+}
+
+async function deleteDirChecked(target: string): Promise<void> {
+  await deleteDir(target)
+  if ((await sizeOf(target)) > 0) throw new Error('Directory still present after delete')
 }
